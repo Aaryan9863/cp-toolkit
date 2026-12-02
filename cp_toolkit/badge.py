@@ -4,9 +4,12 @@ from __future__ import annotations
 
 from collections.abc import Callable
 import html
+import http.client
+import ipaddress
 import json
 import math
 import re
+import ssl
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -18,19 +21,50 @@ MAX_RESPONSE_BYTES = 2 * 1024 * 1024  # 2 MiB upper bound on HTTP responses
 _HANDLE_RE = re.compile(r"^[A-Za-z0-9_.-]{1,64}$")
 _HEX_COLOR_RE = re.compile(r"^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$")
 _XML_CTRL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
+_NETWORK_ERRORS = (
+    urllib.error.URLError,
+    http.client.HTTPException,
+    TimeoutError,
+    OSError,
+    ValueError,
+    KeyError,
+    TypeError,
+)
+
+
+def _validate_https_url(url: str) -> urllib.parse.ParseResult:
+    """Validate that a URL is public HTTPS and does not target localhost or local IPs."""
+    parsed = urllib.parse.urlparse(url)
+    host = (parsed.hostname or "").lower()
+    if parsed.scheme.lower() != "https" or not parsed.netloc or not host:
+        raise ValueError(f"Only HTTPS URLs are allowed: {url}")
+    if host == "localhost" or host.endswith(".local"):
+        raise ValueError(f"Blocked local host URL: {url}")
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        return parsed
+    if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_multicast or ip.is_reserved:
+        raise ValueError(f"Blocked non-public IP URL: {url}")
+    return parsed
 
 
 class _HttpsOnlyRedirectHandler(urllib.request.HTTPRedirectHandler):
-    """Reject HTTP redirects to non-HTTPS schemes (e.g., file:// or http://)."""
+    """Reject HTTP redirects to non-HTTPS or non-public targets."""
 
     def redirect_request(self, req, fp, code, msg, headers, newurl):  # type: ignore[override]
-        parsed = urllib.parse.urlparse(newurl)
-        if parsed.scheme.lower() != "https" or not parsed.netloc:
-            raise urllib.error.URLError(f"Blocked unsafe redirect to non-HTTPS URL: {newurl}")
+        try:
+            _validate_https_url(newurl)
+        except ValueError as exc:
+            raise urllib.error.URLError(str(exc)) from exc
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
-_HTTPS_OPENER = urllib.request.build_opener(_HttpsOnlyRedirectHandler)
+_SSL_CONTEXT = ssl.create_default_context()
+_HTTPS_OPENER = urllib.request.build_opener(
+    urllib.request.HTTPSHandler(context=_SSL_CONTEXT),
+    _HttpsOnlyRedirectHandler,
+)
 
 
 def _http_request(
@@ -39,13 +73,11 @@ def _http_request(
     headers: dict[str, str] | None = None,
     timeout: float = 8.0,
 ) -> str:
-    """Perform a size-bounded HTTPS request and return the decoded UTF-8 body."""
+    """Perform a size-bounded HTTPS request with TLS verification."""
     if not math.isfinite(timeout) or timeout <= 0:
         raise ValueError("HTTP timeout must be a positive finite number.")
 
-    parsed = urllib.parse.urlparse(url)
-    if parsed.scheme.lower() != "https" or not parsed.netloc:
-        raise ValueError(f"Only HTTPS URLs are allowed: {url}")
+    parsed = _validate_https_url(url)
 
     req_headers = {"User-Agent": USER_AGENT}
     if headers:
@@ -90,12 +122,14 @@ def fetch_codeforces(handle: str) -> str:
         safe_handle = _validate_handle(handle, "Codeforces")
         url = f"https://codeforces.com/api/user.info?handles={urllib.parse.quote(safe_handle)}"
         data = json.loads(_http_get(url))
-        if data.get("status") == "OK" and data.get("result"):
-            user = data["result"][0]
-            rating = user.get("rating", "Unrated")
-            rank = str(user.get("rank", "unrated")).title()
-            return f"{rating} ({rank})" if rating != "Unrated" else "Unrated"
-    except (urllib.error.URLError, TimeoutError, OSError, ValueError, KeyError, TypeError):
+        if isinstance(data, dict) and data.get("status") == "OK":
+            result = data.get("result")
+            if isinstance(result, list) and result and isinstance(result[0], dict):
+                user = result[0]
+                rating = user.get("rating", "Unrated")
+                rank = str(user.get("rank", "unrated")).title()
+                return f"{rating} ({rank})" if rating != "Unrated" else "Unrated"
+    except _NETWORK_ERRORS:
         pass
     return "Unavailable"
 
@@ -117,10 +151,11 @@ def fetch_leetcode(handle: str) -> str:
         )
         data = json.loads(body)
         nums = data["data"]["matchedUser"]["submitStats"]["acSubmissionNum"]
-        for item in nums:
-            if item.get("difficulty") == "All":
-                return f"{item['count']} solved"
-    except (urllib.error.URLError, TimeoutError, OSError, ValueError, KeyError, TypeError):
+        if isinstance(nums, list):
+            for item in nums:
+                if isinstance(item, dict) and item.get("difficulty") == "All":
+                    return f"{item['count']} solved"
+    except _NETWORK_ERRORS:
         pass
     return "Unavailable"
 
@@ -133,7 +168,7 @@ def fetch_atcoder(handle: str) -> str:
         data = json.loads(_http_get(url))
         if isinstance(data, dict) and "count" in data:
             return f"{data['count']} solved"
-    except (urllib.error.URLError, TimeoutError, OSError, ValueError, KeyError, TypeError):
+    except _NETWORK_ERRORS:
         pass
     return "Unavailable"
 
@@ -147,7 +182,7 @@ def fetch_codechef(handle: str) -> str:
         match = re.search(r'class="rating-number">(\d+)', page)
         if match:
             return f"Rating {match.group(1)}"
-    except (urllib.error.URLError, TimeoutError, OSError, ValueError, KeyError, TypeError):
+    except _NETWORK_ERRORS:
         pass
     return "Unavailable"
 

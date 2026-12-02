@@ -22,7 +22,9 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python-version }}
+      - name: Install package in editable mode
+        run: python3 -m pip install --upgrade pip && pip install -e .
       - name: Run unit tests
         run: python3 -m unittest discover -s tests -v
       - name: Check CLI entry point
-        run: python3 -m cp_toolkit.cli --help
+        run: cp-toolkit --version && cp-toolkit --help

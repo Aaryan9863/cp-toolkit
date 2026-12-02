@@ -58,9 +58,8 @@ class TestCpToolkit(unittest.TestCase):
     def test_generate_badge_writes_svg_with_mocked_fetchers(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             out_file = Path(tmpdir) / "nested" / "stats.svg"
-            with (
-                patch("cp_toolkit.badge.fetch_codeforces", return_value="1500 (Specialist)"),
-                patch("cp_toolkit.badge.fetch_atcoder", return_value="250 solved"),
+            with patch("cp_toolkit.badge.fetch_codeforces", return_value="1500 (Specialist)"), patch(
+                "cp_toolkit.badge.fetch_atcoder", return_value="250 solved"
             ):
                 result = generate_badge(
                     codeforces="__Aaryan_",
@@ -75,7 +74,14 @@ class TestCpToolkit(unittest.TestCase):
             self.assertIn("250 solved", content)
 
     def test_http_request_blocks_non_https_urls(self) -> None:
-        for url in ["http://example.com/api", "file:///etc/passwd", "ftp://example.com"]:
+        for url in [
+            "http://example.com/api",
+            "file:///etc/passwd",
+            "ftp://example.com",
+            "https://localhost/api",
+            "https://127.0.0.1/api",
+            "https://169.254.169.254/latest/meta-data/",
+        ]:
             with self.assertRaises(ValueError):
                 _http_request(url)
 
@@ -96,10 +102,14 @@ class TestCpToolkit(unittest.TestCase):
     def test_redirect_handler_blocks_non_https_redirects(self) -> None:
         handler = _HttpsOnlyRedirectHandler()
         req = MagicMock()
-        with self.assertRaises(urllib.error.URLError):
-            handler.redirect_request(req, None, 302, "Found", {}, "http://insecure.example.com")
-        with self.assertRaises(urllib.error.URLError):
-            handler.redirect_request(req, None, 302, "Found", {}, "file:///etc/passwd")
+        for bad_url in [
+            "http://insecure.example.com",
+            "file:///etc/passwd",
+            "https://127.0.0.1/secret",
+            "https://localhost/admin",
+        ]:
+            with self.assertRaises(urllib.error.URLError):
+                handler.redirect_request(req, None, 302, "Found", {}, bad_url)
 
     def test_stress_test_passes_matching_solutions(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
