@@ -2,22 +2,47 @@
 
 from __future__ import annotations
 
+import math
+import os
 import subprocess
 import sys
 from pathlib import Path
 
 
 def _build_cmd(script_path: str) -> list[str]:
-    """Build the command list for executing a Python script or compiled binary."""
+    """Validate script/binary path and build the execution command list."""
     path = Path(script_path)
-    if path.suffix == ".py":
-        return [sys.executable, str(path)]
-    return [str(path)]
+    if not path.exists():
+        raise FileNotFoundError(f"File not found: {script_path}")
+    if not path.is_file():
+        raise ValueError(f"Expected a file, not a directory: {script_path}")
+
+    resolved = path.resolve()
+    if resolved.suffix == ".py":
+        return [sys.executable, str(resolved)]
+    if not os.access(resolved, os.X_OK):
+        raise PermissionError(f"Binary is not executable: {script_path}")
+    return [str(resolved)]
 
 
 def normalize_output(text: str) -> str:
     """Strip trailing spaces per line and outer blank lines for fair comparison."""
     return "\n".join(line.rstrip() for line in text.strip().splitlines())
+
+
+def _write_failed_input(save_fail: str, test_input: str) -> bool:
+    """Safely persist a failing test input to disk without crashing on I/O errors."""
+    try:
+        fail_path = Path(save_fail)
+        if fail_path.exists() and fail_path.is_dir():
+            print(f"[Warning] Cannot save failing input: {save_fail} is a directory.", file=sys.stderr)
+            return False
+        fail_path.parent.mkdir(parents=True, exist_ok=True)
+        fail_path.write_text(test_input, encoding="utf-8", errors="replace")
+        return True
+    except OSError as exc:
+        print(f"[Warning] Failed to save input to {save_fail}: {exc}", file=sys.stderr)
+        return False
 
 
 def run_stress_test(
@@ -32,16 +57,30 @@ def run_stress_test(
     if runs < 1:
         print("[Error] Number of runs must be at least 1.", file=sys.stderr)
         return 2
+    if not math.isfinite(timeout) or timeout <= 0:
+        print("[Error] Timeout must be a positive finite number.", file=sys.stderr)
+        return 2
 
-    gen_cmd = _build_cmd(gen_path)
-    sol_cmd = _build_cmd(sol_path)
-    brute_cmd = _build_cmd(brute_path)
+    try:
+        gen_cmd = _build_cmd(gen_path)
+        sol_cmd = _build_cmd(sol_path)
+        brute_cmd = _build_cmd(brute_path)
+    except (OSError, ValueError) as exc:
+        print(f"[Error] {exc}", file=sys.stderr)
+        return 2
+
+    run_kwargs = {
+        "capture_output": True,
+        "text": True,
+        "encoding": "utf-8",
+        "errors": "replace",
+        "timeout": timeout,
+        "check": True,
+    }
 
     for i in range(1, runs + 1):
         try:
-            gen_proc = subprocess.run(
-                gen_cmd, capture_output=True, text=True, timeout=timeout, check=True
-            )
+            gen_proc = subprocess.run(gen_cmd, **run_kwargs)
         except (subprocess.SubprocessError, OSError) as exc:
             print(f"[Error] Generator failed on test #{i}: {exc}", file=sys.stderr)
             return 2
@@ -49,30 +88,27 @@ def run_stress_test(
         test_input = gen_proc.stdout
 
         try:
-            brute_proc = subprocess.run(
-                brute_cmd, input=test_input, capture_output=True, text=True, timeout=timeout, check=True
-            )
-            sol_proc = subprocess.run(
-                sol_cmd, input=test_input, capture_output=True, text=True, timeout=timeout, check=True
-            )
+            brute_proc = subprocess.run(brute_cmd, input=test_input, **run_kwargs)
+            sol_proc = subprocess.run(sol_cmd, input=test_input, **run_kwargs)
         except subprocess.TimeoutExpired as exc:
             print(f"[TLE] Process timed out on test #{i}: {exc.cmd}", file=sys.stderr)
-            Path(save_fail).write_text(test_input, encoding="utf-8")
-            print(f"Saved failing input to {save_fail}")
+            if _write_failed_input(save_fail, test_input):
+                print(f"Saved failing input to {save_fail}")
             return 1
         except (subprocess.SubprocessError, OSError) as exc:
             print(f"[Runtime Error] Failed on test #{i}: {exc}", file=sys.stderr)
-            Path(save_fail).write_text(test_input, encoding="utf-8")
-            print(f"Saved failing input to {save_fail}")
+            if _write_failed_input(save_fail, test_input):
+                print(f"Saved failing input to {save_fail}")
             return 1
 
         expected = normalize_output(brute_proc.stdout)
         actual = normalize_output(sol_proc.stdout)
 
         if expected != actual:
-            Path(save_fail).write_text(test_input, encoding="utf-8")
+            saved = _write_failed_input(save_fail, test_input)
             print(f"[FAIL] Mismatch found on test #{i}!")
-            print(f"\n--- Input (saved to {save_fail}) ---\n{test_input.strip()}")
+            location_note = f" (saved to {save_fail})" if saved else ""
+            print(f"\n--- Input{location_note} ---\n{test_input.strip()}")
             print(f"\n--- Expected (brute) ---\n{expected}")
             print(f"\n--- Actual (sol) ---\n{actual}")
             return 1

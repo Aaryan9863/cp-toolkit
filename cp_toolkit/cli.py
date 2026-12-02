@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import sys
 
+from cp_toolkit import __version__
 from cp_toolkit.badge import generate_badge
 from cp_toolkit.stress import run_stress_test
 
@@ -15,6 +16,7 @@ def build_parser() -> argparse.ArgumentParser:
         prog="cp-toolkit",
         description="Stress-testing CLI and unified coding profile SVG badge generator.",
     )
+    parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     sub = parser.add_subparsers(dest="command", required=True)
 
     stress_p = sub.add_parser("stress", help="Stress-test a solution against a brute-force script.")
@@ -23,6 +25,11 @@ def build_parser() -> argparse.ArgumentParser:
     stress_p.add_argument("--gen", required=True, help="Path to the random test generator.")
     stress_p.add_argument("--runs", type=int, default=100, help="Number of test cases (default: 100).")
     stress_p.add_argument("--timeout", type=float, default=2.0, help="Seconds per run (default: 2.0).")
+    stress_p.add_argument(
+        "--save-fail",
+        default="failed_input.txt",
+        help="File path to save failing input (default: failed_input.txt).",
+    )
 
     badge_p = sub.add_parser("badge", help="Generate a unified SVG coding profile badge.")
     badge_p.add_argument("--codeforces", help="Codeforces handle.")
@@ -46,6 +53,7 @@ def main(argv: list[str] | None = None) -> int:
             gen_path=args.gen,
             runs=args.runs,
             timeout=args.timeout,
+            save_fail=args.save_fail,
         )
 
     if args.command == "badge":
@@ -59,7 +67,7 @@ def main(argv: list[str] | None = None) -> int:
             )
             print(f"Saved SVG badge to {out_path}")
             return 0
-        except ValueError as exc:
+        except (ValueError, OSError) as exc:
             print(f"Error: {exc}", file=sys.stderr)
             return 2
 
