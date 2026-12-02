@@ -31,9 +31,15 @@ def normalize_output(text: str) -> str:
 
 
 def _write_failed_input(save_fail: str, test_input: str) -> bool:
-    """Safely persist a failing test input to disk without crashing on I/O errors."""
+    """Safely persist a failing test input to disk without crashing or following symlinks."""
+    if not save_fail or not save_fail.strip():
+        print("[Warning] Invalid empty save path; failing input not written.", file=sys.stderr)
+        return False
     try:
         fail_path = Path(save_fail)
+        if fail_path.is_symlink():
+            print(f"[Warning] Refusing to overwrite symlink: {save_fail}", file=sys.stderr)
+            return False
         if fail_path.exists() and fail_path.is_dir():
             print(f"[Warning] Cannot save failing input: {save_fail} is a directory.", file=sys.stderr)
             return False

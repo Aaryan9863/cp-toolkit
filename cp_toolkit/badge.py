@@ -61,6 +61,7 @@ class _HttpsOnlyRedirectHandler(urllib.request.HTTPRedirectHandler):
 
 
 _SSL_CONTEXT = ssl.create_default_context()
+_SSL_CONTEXT.minimum_version = ssl.TLSVersion.TLSv1_2
 _HTTPS_OPENER = urllib.request.build_opener(
     urllib.request.HTTPSHandler(context=_SSL_CONTEXT),
     _HttpsOnlyRedirectHandler,
@@ -126,9 +127,12 @@ def fetch_codeforces(handle: str) -> str:
             result = data.get("result")
             if isinstance(result, list) and result and isinstance(result[0], dict):
                 user = result[0]
-                rating = user.get("rating", "Unrated")
-                rank = str(user.get("rank", "unrated")).title()
-                return f"{rating} ({rank})" if rating != "Unrated" else "Unrated"
+                rating = user.get("rating")
+                if isinstance(rating, int) and not isinstance(rating, bool):
+                    rank_raw = user.get("rank", "unrated")
+                    rank = rank_raw.title() if isinstance(rank_raw, str) else "Unrated"
+                    return f"{rating} ({rank})"
+                return "Unrated"
     except _NETWORK_ERRORS:
         pass
     return "Unavailable"
@@ -154,7 +158,9 @@ def fetch_leetcode(handle: str) -> str:
         if isinstance(nums, list):
             for item in nums:
                 if isinstance(item, dict) and item.get("difficulty") == "All":
-                    return f"{item['count']} solved"
+                    count = item.get("count")
+                    if isinstance(count, int) and not isinstance(count, bool):
+                        return f"{count} solved"
     except _NETWORK_ERRORS:
         pass
     return "Unavailable"
@@ -166,8 +172,10 @@ def fetch_atcoder(handle: str) -> str:
         safe_handle = _validate_handle(handle, "AtCoder")
         url = f"https://kenkoooo.com/atcoder/atcoder-api/v3/user/ac_rank?user={urllib.parse.quote(safe_handle)}"
         data = json.loads(_http_get(url))
-        if isinstance(data, dict) and "count" in data:
-            return f"{data['count']} solved"
+        if isinstance(data, dict):
+            count = data.get("count")
+            if isinstance(count, int) and not isinstance(count, bool):
+                return f"{count} solved"
     except _NETWORK_ERRORS:
         pass
     return "Unavailable"
@@ -245,7 +253,12 @@ def generate_badge(
     if not selected:
         raise ValueError("Provide at least one platform handle.")
 
+    if not output or not output.strip():
+        raise ValueError("Output path must not be empty.")
+
     out_path = Path(output)
+    if out_path.is_symlink():
+        raise ValueError(f"Refusing to overwrite symlink output path: {output}")
     if out_path.exists() and out_path.is_dir():
         raise ValueError(f"Output path is a directory, expected a file path: {output}")
 

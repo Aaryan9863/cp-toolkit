@@ -50,10 +50,19 @@ class TestCpToolkit(unittest.TestCase):
             with self.assertRaises(ValueError):
                 generate_badge(codeforces=bad_handle)
 
-    def test_generate_badge_rejects_directory_output(self) -> None:
+    def test_generate_badge_rejects_directory_and_symlink_output(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
+            tmp = Path(tmpdir)
             with self.assertRaises(ValueError):
-                generate_badge(codeforces="__Aaryan_", output=tmpdir)
+                generate_badge(codeforces="cf_user", output=tmpdir)
+
+            target = tmp / "target.svg"
+            target.write_text("do-not-overwrite", encoding="utf-8")
+            link = tmp / "link.svg"
+            link.symlink_to(target)
+            with self.assertRaises(ValueError):
+                generate_badge(codeforces="cf_user", output=str(link))
+            self.assertEqual(target.read_text(encoding="utf-8"), "do-not-overwrite")
 
     def test_generate_badge_writes_svg_with_mocked_fetchers(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -62,15 +71,15 @@ class TestCpToolkit(unittest.TestCase):
                 "cp_toolkit.badge.fetch_atcoder", return_value="250 solved"
             ):
                 result = generate_badge(
-                    codeforces="__Aaryan_",
-                    atcoder="Aaryan01",
+                    codeforces="cf_user",
+                    atcoder="ac_user",
                     output=str(out_file),
                 )
             self.assertEqual(result, out_file)
             content = out_file.read_text(encoding="utf-8")
-            self.assertIn("@__Aaryan_", content)
+            self.assertIn("@cf_user", content)
             self.assertIn("1500 (Specialist)", content)
-            self.assertIn("@Aaryan01", content)
+            self.assertIn("@ac_user", content)
             self.assertIn("250 solved", content)
 
     def test_http_request_blocks_non_https_urls(self) -> None:
@@ -140,6 +149,24 @@ class TestCpToolkit(unittest.TestCase):
             )
             self.assertEqual(code, 1)
             self.assertEqual(fail_file.read_text(encoding="utf-8").strip(), "4 5")
+
+    def test_stress_test_refuses_symlink_save_fail(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp = Path(tmpdir)
+            gen = tmp / "gen.py"
+            brute = tmp / "brute.py"
+            sol = tmp / "sol.py"
+            target = tmp / "protected.txt"
+            link = tmp / "failed_link.txt"
+            gen.write_text("print('4 5')\n", encoding="utf-8")
+            brute.write_text("print('9')\n", encoding="utf-8")
+            sol.write_text("print('20')\n", encoding="utf-8")
+            target.write_text("keep-me", encoding="utf-8")
+            link.symlink_to(target)
+
+            code = run_stress_test(str(sol), str(brute), str(gen), runs=1, save_fail=str(link))
+            self.assertEqual(code, 1)
+            self.assertEqual(target.read_text(encoding="utf-8"), "keep-me")
 
     def test_stress_test_validates_inputs_and_files(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:

@@ -36,10 +36,10 @@ Pass whichever handles you want to include:
 
 ```bash
 cp-toolkit badge \
-  --codeforces __Aaryan_ \
-  --leetcode __Aaryan_ \
-  --codechef vivid_idea_27 \
-  --atcoder Aaryan01 \
+  --codeforces your_cf_handle \
+  --leetcode your_lc_handle \
+  --codechef your_cc_handle \
+  --atcoder your_ac_handle \
   --output cp-stats.svg
 ```
 
