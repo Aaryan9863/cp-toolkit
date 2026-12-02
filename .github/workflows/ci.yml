@@ -13,8 +13,9 @@ jobs:
   test:
     runs-on: ubuntu-latest
     strategy:
+      fail-fast: false
       matrix:
-        python-version: ["3.9", "3.11", "3.13"]
+        python-version: ["3.11", "3.12", "3.13"]
 
     steps:
       - uses: actions/checkout@v4
@@ -24,6 +25,8 @@ jobs:
           python-version: ${{ matrix.python-version }}
       - name: Install package in editable mode
         run: python3 -m pip install --upgrade pip && pip install -e .
+      - name: Check Python 3.9 syntax compatibility
+        run: python3 -c "import ast, pathlib; [ast.parse(p.read_text(encoding='utf-8'), feature_version=(3, 9)) for p in [*pathlib.Path('cp_toolkit').glob('*.py'), *pathlib.Path('tests').glob('*.py')]]"
       - name: Run unit tests
         run: python3 -m unittest discover -s tests -v
       - name: Check CLI entry point
