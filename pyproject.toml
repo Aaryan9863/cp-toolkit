@@ -1,0 +1,22 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "cp-toolkit"
+version = "0.1.0"
+description = "Python CLI for competitive programming stress-testing and unified coding profile SVG badges"
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.9"
+authors = [{ name = "Aaryan" }]
+
+[project.urls]
+Homepage = "https://github.com/Aaryan9863/cp-toolkit"
+Issues = "https://github.com/Aaryan9863/cp-toolkit/issues"
+
+[project.scripts]
+cp-toolkit = "cp_toolkit.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["cp_toolkit*"]
