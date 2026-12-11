@@ -1,0 +1,76 @@
+name: Update CP Stats Badge
+
+on:
+  workflow_dispatch:
+    inputs:
+      codeforces:
+        description: Codeforces handle
+        required: false
+        default: ""
+      leetcode:
+        description: LeetCode username
+        required: false
+        default: ""
+      codechef:
+        description: CodeChef username
+        required: false
+        default: ""
+      atcoder:
+        description: AtCoder username
+        required: false
+        default: ""
+      theme:
+        description: Badge theme (dark or light)
+        required: false
+        default: "dark"
+      layout:
+        description: Badge layout (compact or grid)
+        required: false
+        default: "compact"
+  # To enable automatic daily updates, set repository variables (CF_HANDLE, etc.)
+  # and uncomment the schedule block below:
+  # schedule:
+  #   - cron: "0 0 * * *"
+
+permissions:
+  contents: write
+
+jobs:
+  update-badge:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install cp-toolkit
+        run: pip install -e .
+
+      - name: Generate badge
+        env:
+          CF_HANDLE: ${{ inputs.codeforces || vars.CF_HANDLE }}
+          LC_HANDLE: ${{ inputs.leetcode || vars.LC_HANDLE }}
+          CC_HANDLE: ${{ inputs.codechef || vars.CC_HANDLE }}
+          AC_HANDLE: ${{ inputs.atcoder || vars.AC_HANDLE }}
+          BADGE_THEME: ${{ inputs.theme || 'dark' }}
+          BADGE_LAYOUT: ${{ inputs.layout || 'compact' }}
+        run: |
+          args=(--output cp-stats.svg --theme "$BADGE_THEME" --layout "$BADGE_LAYOUT")
+          [ -n "$CF_HANDLE" ] && args+=(--codeforces "$CF_HANDLE")
+          [ -n "$LC_HANDLE" ] && args+=(--leetcode "$LC_HANDLE")
+          [ -n "$CC_HANDLE" ] && args+=(--codechef "$CC_HANDLE")
+          [ -n "$AC_HANDLE" ] && args+=(--atcoder "$AC_HANDLE")
+          cp-toolkit badge "${args[@]}"
+
+      - name: Commit updated badge if changed
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -f cp-stats.svg
+          if ! git diff --cached --quiet; then
+            git commit -m "chore: update cp-stats.svg badge"
+            git push
+          fi

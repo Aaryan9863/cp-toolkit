@@ -7,15 +7,11 @@ import urllib.error
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
-from cp_toolkit.badge import (
-    MAX_RESPONSE_BYTES,
-    _HttpsOnlyRedirectHandler,
-    _http_request,
-    generate_badge,
-    render_svg,
-)
+from cp_toolkit.badge import generate_badge, render_svg
 from cp_toolkit.cli import main
-from cp_toolkit.stress import normalize_output, run_stress_test
+from cp_toolkit.fetch import fetch_samples, parse_atcoder_samples, parse_codeforces_samples
+from cp_toolkit.net import MAX_RESPONSE_BYTES, HttpsOnlyRedirectHandler, http_request
+from cp_toolkit.stress import normalize_output, run_sample_tests, run_stress_test
 
 
 class TestCpToolkit(unittest.TestCase):
@@ -28,6 +24,25 @@ class TestCpToolkit(unittest.TestCase):
         self.assertIn("<svg", svg)
         self.assertIn("user&amp;1", svg)
         self.assertIn("1300 (Pupil)", svg)
+
+    def test_render_svg_supports_light_theme_and_grid_layout(self) -> None:
+        rows = [
+            ("Codeforces", "cf_user", "1500 (Specialist)", "#1f8acb"),
+            ("LeetCode", "lc_user", "420 solved", "#ffa116"),
+            ("AtCoder", "ac_user", "250 solved", "#c9d1d9"),
+        ]
+        svg = render_svg(rows, title="My Stats", theme="light", layout="grid")
+        self.assertIn("#ffffff", svg)
+        self.assertIn('width="540"', svg)
+        self.assertIn('class="card"', svg)
+        self.assertIn("My Stats", svg)
+
+    def test_render_svg_rejects_invalid_theme_or_layout(self) -> None:
+        rows = [("Codeforces", "cf_user", "Unrated", "#1f8acb")]
+        with self.assertRaises(ValueError):
+            render_svg(rows, theme="neon")
+        with self.assertRaises(ValueError):
+            render_svg(rows, layout="floating")
 
     def test_render_svg_sanitizes_control_chars_and_invalid_color(self) -> None:
         svg = render_svg(
@@ -74,6 +89,8 @@ class TestCpToolkit(unittest.TestCase):
                     codeforces="cf_user",
                     atcoder="ac_user",
                     output=str(out_file),
+                    theme="light",
+                    layout="grid",
                 )
             self.assertEqual(result, out_file)
             content = out_file.read_text(encoding="utf-8")
@@ -81,6 +98,7 @@ class TestCpToolkit(unittest.TestCase):
             self.assertIn("1500 (Specialist)", content)
             self.assertIn("@ac_user", content)
             self.assertIn("250 solved", content)
+            self.assertIn("#ffffff", content)
 
     def test_http_request_blocks_non_https_urls(self) -> None:
         for url in [
@@ -92,24 +110,24 @@ class TestCpToolkit(unittest.TestCase):
             "https://169.254.169.254/latest/meta-data/",
         ]:
             with self.assertRaises(ValueError):
-                _http_request(url)
+                http_request(url)
 
     def test_http_request_rejects_invalid_timeout(self) -> None:
         for bad_timeout in [0.0, -1.0, float("nan"), float("inf")]:
             with self.assertRaises(ValueError):
-                _http_request("https://example.com", timeout=bad_timeout)
+                http_request("https://example.com", timeout=bad_timeout)
 
     def test_http_request_enforces_response_size_limit(self) -> None:
         oversized = b"x" * (MAX_RESPONSE_BYTES + 1)
         mock_resp = MagicMock()
         mock_resp.__enter__.return_value = io.BytesIO(oversized)
         mock_resp.__exit__.return_value = False
-        with patch("cp_toolkit.badge._HTTPS_OPENER.open", return_value=mock_resp):
+        with patch("cp_toolkit.net._HTTPS_OPENER.open", return_value=mock_resp):
             with self.assertRaises(ValueError):
-                _http_request("https://example.com/data")
+                http_request("https://example.com/data")
 
     def test_redirect_handler_blocks_non_https_redirects(self) -> None:
-        handler = _HttpsOnlyRedirectHandler()
+        handler = HttpsOnlyRedirectHandler()
         req = MagicMock()
         for bad_url in [
             "http://insecure.example.com",
@@ -119,6 +137,63 @@ class TestCpToolkit(unittest.TestCase):
         ]:
             with self.assertRaises(urllib.error.URLError):
                 handler.redirect_request(req, None, 302, "Found", {}, bad_url)
+
+    def test_parse_codeforces_and_atcoder_samples(self) -> None:
+        cf_html = (
+            '<div class="sample-test">'
+            '<div class="input"><div class="title">Input</div>'
+            '<pre><div class="test-example-line">1 2</div><div class="test-example-line">3 4</div></pre></div>'
+            '<div class="output"><div class="title">Output</div><pre>3<br/>7</pre></div>'
+            "</div>"
+        )
+        self.assertEqual(parse_codeforces_samples(cf_html), [("1 2\n3 4\n", "3\n7\n")])
+
+        ac_html = (
+            '<span class="lang-en">'
+            "<h3>Sample Input 1</h3><pre>5 6\n</pre>"
+            "<h3>Sample Output 1</h3><pre>11\n</pre>"
+            '</span><span class="lang-ja"><h3>入力例 1</h3><pre>5 6\n</pre></span>'
+        )
+        self.assertEqual(parse_atcoder_samples(ac_html), [("5 6\n", "11\n")])
+
+    def test_fetch_samples_writes_files_and_rejects_bad_urls_or_symlinks(self) -> None:
+        with self.assertRaises(ValueError):
+            fetch_samples("https://evil.example.com/contest/1/problem/A")
+
+        cf_html = (
+            '<div class="input"><div class="title">Input</div><pre>2 3</pre></div>'
+            '<div class="output"><div class="title">Output</div><pre>5</pre></div>'
+        )
+        with tempfile.TemporaryDirectory() as tmpdir:
+            out_dir = Path(tmpdir) / "samples"
+            with patch("cp_toolkit.fetch.http_get", return_value=cf_html):
+                written = fetch_samples("https://codeforces.com/contest/1/problem/A", out_dir=str(out_dir))
+            self.assertEqual(len(written), 1)
+            self.assertEqual((out_dir / "sample_1.in").read_text(encoding="utf-8"), "2 3\n")
+            self.assertEqual((out_dir / "sample_1.out").read_text(encoding="utf-8"), "5\n")
+
+            sym_dir = Path(tmpdir) / "sym_samples"
+            sym_dir.symlink_to(out_dir)
+            with patch("cp_toolkit.fetch.http_get", return_value=cf_html):
+                with self.assertRaises(ValueError):
+                    fetch_samples("https://codeforces.com/contest/1/problem/A", out_dir=str(sym_dir))
+
+    def test_run_sample_tests_passes_and_detects_wa(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp = Path(tmpdir)
+            samples = tmp / "samples"
+            samples.mkdir()
+            (samples / "sample_1.in").write_text("2 3\n", encoding="utf-8")
+            (samples / "sample_1.out").write_text("5\n", encoding="utf-8")
+
+            good_sol = tmp / "good.py"
+            good_sol.write_text("a, b = map(int, input().split())\nprint(a + b)\n", encoding="utf-8")
+            bad_sol = tmp / "bad.py"
+            bad_sol.write_text("a, b = map(int, input().split())\nprint(a * b)\n", encoding="utf-8")
+
+            self.assertEqual(run_sample_tests(str(good_sol), samples_dir=str(samples)), 0)
+            self.assertEqual(run_sample_tests(str(bad_sol), samples_dir=str(samples)), 1)
+            self.assertEqual(run_sample_tests(str(good_sol), samples_dir=str(tmp / "missing")), 2)
 
     def test_stress_test_passes_matching_solutions(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -207,9 +282,10 @@ class TestCpToolkit(unittest.TestCase):
                 1,
             )
 
-    def test_cli_badge_error_returns_exit_code_2(self) -> None:
+    def test_cli_error_codes(self) -> None:
         self.assertEqual(main(["badge"]), 2)
         self.assertEqual(main(["badge", "--codeforces", "../bad"]), 2)
+        self.assertEqual(main(["fetch", "https://example.com/bad"]), 2)
 
 
 if __name__ == "__main__":

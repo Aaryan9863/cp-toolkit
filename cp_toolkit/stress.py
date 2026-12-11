@@ -124,3 +124,74 @@ def run_stress_test(
 
     print(f"All {runs} tests passed.")
     return 0
+
+
+def run_sample_tests(
+    sol_path: str,
+    samples_dir: str = "samples",
+    timeout: float = 2.0,
+) -> int:
+    """Run a solution against sample_*.in and sample_*.out pairs in samples_dir."""
+    if not math.isfinite(timeout) or timeout <= 0:
+        print("[Error] Timeout must be a positive finite number.", file=sys.stderr)
+        return 2
+
+    try:
+        sol_cmd = _build_cmd(sol_path)
+    except (OSError, ValueError) as exc:
+        print(f"[Error] {exc}", file=sys.stderr)
+        return 2
+
+    root = Path(samples_dir)
+    if not root.is_dir():
+        print(f"[Error] Samples directory not found: {samples_dir}", file=sys.stderr)
+        return 2
+
+    in_files = sorted(root.glob("sample_*.in"))
+    if not in_files:
+        print(f"[Error] No sample_*.in files found in {samples_dir}", file=sys.stderr)
+        return 2
+
+    passed = 0
+    total = 0
+    for in_file in in_files:
+        out_file = in_file.with_suffix(".out")
+        if not out_file.is_file():
+            continue
+        total += 1
+        sample_input = in_file.read_text(encoding="utf-8", errors="replace")
+        expected = normalize_output(out_file.read_text(encoding="utf-8", errors="replace"))
+
+        try:
+            proc = subprocess.run(
+                sol_cmd,
+                input=sample_input,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=timeout,
+                check=True,
+            )
+        except subprocess.TimeoutExpired:
+            print(f"[TLE] {in_file.name}")
+            continue
+        except (subprocess.SubprocessError, OSError) as exc:
+            print(f"[RE]  {in_file.name}: {exc}")
+            continue
+
+        actual = normalize_output(proc.stdout)
+        if actual == expected:
+            print(f"[AC]  {in_file.name}")
+            passed += 1
+        else:
+            print(f"[WA]  {in_file.name}")
+            print(f"  Expected: {expected!r}")
+            print(f"  Actual:   {actual!r}")
+
+    if total == 0:
+        print(f"[Error] No matching sample_*.in/*.out pairs found in {samples_dir}", file=sys.stderr)
+        return 2
+
+    print(f"Passed {passed}/{total} samples.")
+    return 0 if passed == total else 1

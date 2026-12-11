@@ -20,6 +20,7 @@ ENV/
 htmlcov/
 failed_input.txt
 cp-stats.svg
+samples/
 
 # OS files
 .DS_Store

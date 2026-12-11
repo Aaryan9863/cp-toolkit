@@ -4,12 +4,27 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "cp-toolkit"
-version = "0.1.0"
-description = "Python CLI for competitive programming stress-testing and unified coding profile SVG badges"
+version = "0.2.0"
+description = "Python CLI for competitive programming stress-testing, sample fetching, and unified coding profile SVG badges"
 readme = "README.md"
 license = { text = "MIT" }
 requires-python = ">=3.9"
 authors = [{ name = "Aaryan" }]
+keywords = ["competitive-programming", "stress-testing", "cli", "svg-badge", "codeforces", "leetcode", "atcoder", "codechef"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "Intended Audience :: Education",
+    "License :: OSI Approved :: MIT License",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.9",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Software Development :: Testing",
+]
 
 [project.urls]
 Homepage = "https://github.com/Aaryan9863/cp-toolkit"
