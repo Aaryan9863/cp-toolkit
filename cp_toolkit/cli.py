@@ -61,51 +61,55 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
 
-    if args.command == "stress":
-        return run_stress_test(
-            sol_path=args.sol,
-            brute_path=args.brute,
-            gen_path=args.gen,
-            runs=args.runs,
-            timeout=args.timeout,
-            save_fail=args.save_fail,
-        )
-
-    if args.command == "fetch":
-        try:
-            written = fetch_samples(url=args.url, out_dir=args.out_dir, timeout=args.timeout)
-            for in_path, out_path in written:
-                print(f"Saved {in_path} and {out_path}")
-            print(f"Fetched {len(written)} sample(s) into {args.out_dir}.")
-            return 0
-        except NETWORK_ERRORS as exc:
-            print(f"Error: {exc}", file=sys.stderr)
-            return 2
-
-    if args.command == "test":
-        return run_sample_tests(
-            sol_path=args.sol,
-            samples_dir=args.dir,
-            timeout=args.timeout,
-        )
-
-    if args.command == "badge":
-        try:
-            out_path = generate_badge(
-                codeforces=args.codeforces,
-                leetcode=args.leetcode,
-                codechef=args.codechef,
-                atcoder=args.atcoder,
-                output=args.output,
-                theme=args.theme,
-                layout=args.layout,
-                title=args.title,
+    try:
+        if args.command == "stress":
+            return run_stress_test(
+                sol_path=args.sol,
+                brute_path=args.brute,
+                gen_path=args.gen,
+                runs=args.runs,
+                timeout=args.timeout,
+                save_fail=args.save_fail,
             )
-            print(f"Saved SVG badge to {out_path}")
-            return 0
-        except (ValueError, OSError) as exc:
-            print(f"Error: {exc}", file=sys.stderr)
-            return 2
+
+        if args.command == "fetch":
+            try:
+                written = fetch_samples(url=args.url, out_dir=args.out_dir, timeout=args.timeout)
+                for in_path, out_path in written:
+                    print(f"Saved {in_path} and {out_path}")
+                print(f"Fetched {len(written)} sample(s) into {args.out_dir}.")
+                return 0
+            except NETWORK_ERRORS as exc:
+                print(f"Error: {exc}", file=sys.stderr)
+                return 2
+
+        if args.command == "test":
+            return run_sample_tests(
+                sol_path=args.sol,
+                samples_dir=args.dir,
+                timeout=args.timeout,
+            )
+
+        if args.command == "badge":
+            try:
+                out_path = generate_badge(
+                    codeforces=args.codeforces,
+                    leetcode=args.leetcode,
+                    codechef=args.codechef,
+                    atcoder=args.atcoder,
+                    output=args.output,
+                    theme=args.theme,
+                    layout=args.layout,
+                    title=args.title,
+                )
+                print(f"Saved SVG badge to {out_path}")
+                return 0
+            except (ValueError, OSError) as exc:
+                print(f"Error: {exc}", file=sys.stderr)
+                return 2
+    except KeyboardInterrupt:
+        print("\nInterrupted.", file=sys.stderr)
+        return 130
 
     return 1
 

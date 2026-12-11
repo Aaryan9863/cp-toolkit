@@ -63,11 +63,12 @@ def _sanitize_color(color: str) -> str:
 
 
 def fetch_codeforces(handle: str) -> str:
-    """Fetch Codeforces rating and rank for a given handle."""
+    """Fetch Codeforces rating, rank, and unique solved count for a given handle."""
     try:
         safe_handle = _validate_handle(handle, "Codeforces")
-        url = f"https://codeforces.com/api/user.info?handles={urllib.parse.quote(safe_handle)}"
-        data = json.loads(http_get(url))
+        info_url = f"https://codeforces.com/api/user.info?handles={urllib.parse.quote(safe_handle)}"
+        data = json.loads(http_get(info_url))
+        rating_str = "Unrated"
         if isinstance(data, dict) and data.get("status") == "OK":
             result = data.get("result")
             if isinstance(result, list) and result and isinstance(result[0], dict):
@@ -76,8 +77,30 @@ def fetch_codeforces(handle: str) -> str:
                 if isinstance(rating, int) and not isinstance(rating, bool):
                     rank_raw = user.get("rank", "unrated")
                     rank = rank_raw.title() if isinstance(rank_raw, str) else "Unrated"
-                    return f"{rating} ({rank})"
-                return "Unrated"
+                    rating_str = f"{rating} ({rank})"
+
+        solved_count: int | None = None
+        try:
+            status_url = (
+                f"https://codeforces.com/api/user.status?handle={urllib.parse.quote(safe_handle)}&from=1&count=2000"
+            )
+            status_data = json.loads(http_get(status_url))
+            if isinstance(status_data, dict) and status_data.get("status") == "OK":
+                subs = status_data.get("result")
+                if isinstance(subs, list):
+                    solved_problems: set[tuple[object, object]] = set()
+                    for sub in subs:
+                        if isinstance(sub, dict) and sub.get("verdict") == "OK":
+                            prob = sub.get("problem")
+                            if isinstance(prob, dict):
+                                solved_problems.add((prob.get("contestId"), prob.get("index")))
+                    solved_count = len(solved_problems)
+        except NETWORK_ERRORS:
+            pass
+
+        if solved_count is not None:
+            return f"{rating_str} · {solved_count} solved" if rating_str != "Unrated" else f"{solved_count} solved"
+        return rating_str
     except NETWORK_ERRORS:
         pass
     return "Unavailable"
@@ -112,29 +135,56 @@ def fetch_leetcode(handle: str) -> str:
 
 
 def fetch_atcoder(handle: str) -> str:
-    """Fetch accepted problem count for an AtCoder user via kenkoooo's API."""
+    """Fetch AtCoder rating and accepted problem count."""
+    safe_handle = _validate_handle(handle, "AtCoder")
+    rating: int | None = None
+    solved: int | None = None
+
     try:
-        safe_handle = _validate_handle(handle, "AtCoder")
-        url = f"https://kenkoooo.com/atcoder/atcoder-api/v3/user/ac_rank?user={urllib.parse.quote(safe_handle)}"
-        data = json.loads(http_get(url))
-        if isinstance(data, dict):
-            count = data.get("count")
-            if isinstance(count, int) and not isinstance(count, bool):
-                return f"{count} solved"
+        hist_url = f"https://atcoder.jp/users/{urllib.parse.quote(safe_handle)}/history/json"
+        hist_data = json.loads(http_get(hist_url))
+        if isinstance(hist_data, list) and hist_data:
+            last = hist_data[-1]
+            if isinstance(last, dict):
+                new_rating = last.get("NewRating")
+                if isinstance(new_rating, int) and not isinstance(new_rating, bool):
+                    rating = new_rating
     except NETWORK_ERRORS:
         pass
+
+    try:
+        ac_url = f"https://kenkoooo.com/atcoder/atcoder-api/v3/user/ac_rank?user={urllib.parse.quote(safe_handle)}"
+        ac_data = json.loads(http_get(ac_url))
+        if isinstance(ac_data, dict):
+            count = ac_data.get("count")
+            if isinstance(count, int) and not isinstance(count, bool):
+                solved = count
+    except NETWORK_ERRORS:
+        pass
+
+    if rating is not None and solved is not None:
+        return f"Rating {rating} · {solved} solved"
+    if rating is not None:
+        return f"Rating {rating}"
+    if solved is not None:
+        return f"{solved} solved"
     return "Unavailable"
 
 
 def fetch_codechef(handle: str) -> str:
-    """Fetch CodeChef rating from the user's public profile page."""
+    """Fetch CodeChef rating and solved count from the user's public profile page."""
     try:
         safe_handle = _validate_handle(handle, "CodeChef")
         url = f"https://www.codechef.com/users/{urllib.parse.quote(safe_handle)}"
-        page = http_get(url)
-        match = re.search(r'class="rating-number">(\d+)', page)
-        if match:
-            return f"Rating {match.group(1)}"
+        page = http_request(url, headers={"Accept": "text/html,application/xhtml+xml"}, timeout=8.0)
+        rating_match = re.search(r'class="rating-number">(\d+)', page)
+        solved_match = re.search(r"Total Problems Solved:\s*(\d+)", page)
+        if rating_match and solved_match:
+            return f"Rating {rating_match.group(1)} · {solved_match.group(1)} solved"
+        if rating_match:
+            return f"Rating {rating_match.group(1)}"
+        if solved_match:
+            return f"{solved_match.group(1)} solved"
     except NETWORK_ERRORS:
         pass
     return "Unavailable"
@@ -151,12 +201,14 @@ def render_svg(
         raise ValueError(f"Unsupported theme {theme!r}. Choose from: {', '.join(THEMES)}.")
     if layout not in VALID_LAYOUTS:
         raise ValueError(f"Unsupported layout {layout!r}. Choose from: {', '.join(VALID_LAYOUTS)}.")
+    if not isinstance(title, str) or not title.strip() or len(title) > 120:
+        raise ValueError("Title must be a non-empty string of at most 120 characters.")
 
     palette = THEMES[theme]
     row_svg: list[str] = []
 
     if layout == "compact":
-        width = 460
+        width = 480
         row_height = 34
         height = 58 + max(len(rows), 1) * row_height + 16
         for idx, (platform, handle, stat, color) in enumerate(rows):
@@ -169,8 +221,8 @@ def render_svg(
                 f'  <text x="{width - 20}" y="{y}" text-anchor="end" class="stat">{_sanitize_xml_text(stat)}</text>'
             )
     else:
-        width = 540
-        card_w = 242
+        width = 576
+        card_w = 260
         card_h = 64
         gap_x = 16
         gap_y = 12
@@ -223,6 +275,8 @@ def generate_badge(
         raise ValueError(f"Unsupported theme {theme!r}. Choose from: {', '.join(THEMES)}.")
     if layout not in VALID_LAYOUTS:
         raise ValueError(f"Unsupported layout {layout!r}. Choose from: {', '.join(VALID_LAYOUTS)}.")
+    if not isinstance(title, str) or not title.strip() or len(title) > 120:
+        raise ValueError("Title must be a non-empty string of at most 120 characters.")
 
     platforms: list[tuple[str, str | None, Callable[[str], str], str]] = [
         ("Codeforces", codeforces, fetch_codeforces, "#1f8acb"),

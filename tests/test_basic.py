@@ -33,7 +33,7 @@ class TestCpToolkit(unittest.TestCase):
         ]
         svg = render_svg(rows, title="My Stats", theme="light", layout="grid")
         self.assertIn("#ffffff", svg)
-        self.assertIn('width="540"', svg)
+        self.assertIn('width="576"', svg)
         self.assertIn('class="card"', svg)
         self.assertIn("My Stats", svg)
 
@@ -43,6 +43,10 @@ class TestCpToolkit(unittest.TestCase):
             render_svg(rows, theme="neon")
         with self.assertRaises(ValueError):
             render_svg(rows, layout="floating")
+        with self.assertRaises(ValueError):
+            render_svg(rows, title="   ")
+        with self.assertRaises(ValueError):
+            render_svg(rows, title="x" * 121)
 
     def test_render_svg_sanitizes_control_chars_and_invalid_color(self) -> None:
         svg = render_svg(
@@ -281,6 +285,27 @@ class TestCpToolkit(unittest.TestCase):
                 run_stress_test(str(crash), str(brute), str(gen), runs=1, timeout=2.0, save_fail=str(fail_file)),
                 1,
             )
+
+    def test_fetchers_include_rating_and_solved_counts(self) -> None:
+        from cp_toolkit.badge import fetch_atcoder, fetch_codechef, fetch_codeforces
+
+        cf_info = '{"status":"OK","result":[{"rating":1304,"rank":"pupil"}]}'
+        cf_status = (
+            '{"status":"OK","result":['
+            '{"verdict":"OK","problem":{"contestId":1,"index":"A"}},'
+            '{"verdict":"OK","problem":{"contestId":1,"index":"A"}},'
+            '{"verdict":"OK","problem":{"contestId":2,"index":"B"}}'
+            "]}"
+        )
+        with patch("cp_toolkit.badge.http_get", side_effect=[cf_info, cf_status]):
+            self.assertEqual(fetch_codeforces("cf_user"), "1304 (Pupil) · 2 solved")
+
+        with patch("cp_toolkit.badge.http_get", side_effect=['[{"NewRating":479}]', '{"count":59}']):
+            self.assertEqual(fetch_atcoder("ac_user"), "Rating 479 · 59 solved")
+
+        cc_html = '<div class="rating-number">1544</div><h3>Total Problems Solved: 108</h3>'
+        with patch("cp_toolkit.badge.http_request", return_value=cc_html):
+            self.assertEqual(fetch_codechef("cc_user"), "Rating 1544 · 108 solved")
 
     def test_cli_error_codes(self) -> None:
         self.assertEqual(main(["badge"]), 2)
